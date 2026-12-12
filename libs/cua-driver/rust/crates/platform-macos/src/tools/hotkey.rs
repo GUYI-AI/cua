@@ -35,7 +35,7 @@ fn def() -> &'static ToolDef {
     DEF.get_or_init(|| ToolDef {
         name: "hotkey".into(),
         description:
-            "On macOS, background Cmd+L in a recognized Chromium native window selects the address bar as this session's text target through accessibility; text and Return then use its associated native suggestion without switching a sibling window key. Press a key combination — e.g. `[\"cmd\", \"c\"]` for Copy, \
+            "On macOS, background Cmd+L in a recognized Chromium native window selects the address bar as this session's text target through accessibility. Text and Return then use its associated native suggestion without switching a sibling window key. Press a key combination — e.g. `[\"cmd\", \"c\"]` for Copy, \
              `[\"cmd\", \"shift\", \"4\"]` for screenshot selection. Follows the same \
              `delivery_mode` ladder as click/type_text — it does NOT raise the \
              window by default:\n\

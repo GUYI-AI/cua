@@ -507,6 +507,8 @@ unsafe fn perform(binding: &Binding, action: &Action) -> Result<Value, String> {
         }
         Action::Confirm => {
             let row = popup_row(binding)?;
+            crate::input::ax_actions::ensure_ax_action_enabled(row.as_ptr(), "AXPress")
+                .map_err(|error| error.to_string())?;
             if perform_action(ptr(&row), "AXPress") != 0 {
                 return Err(
                     "The address suggestion did not accept its accessibility action.".into(),
@@ -589,6 +591,17 @@ pub(crate) async fn route(
         Ok(lease) => lease,
         Err(error) => return Some(error),
     };
+    // This route runs before the generic keyboard handlers. Apply the same
+    // live AXEnabled check to the exact native field we proved above.
+    let tool = match &action {
+        Action::Focus => "hotkey",
+        Action::Insert(_) => "type_text",
+        Action::Confirm => "press_key",
+    };
+    if let Some(refusal) = super::refuse_if_disabled(pid, wid, &target.field, tool, false).await {
+        state.address_bar_routes.clear(args);
+        return Some(refusal);
+    }
     let target_copy = target.clone();
     let action_copy = action.clone();
     let result = tokio::task::spawn_blocking(move || unsafe {
@@ -704,6 +717,25 @@ mod tests {
             modifiers: vec!["cmd".into()]
         })
         .is_none());
+    }
+    #[test]
+    fn address_insert_and_confirmation_are_separate_operations() {
+        assert!(matches!(
+            action(Operation::Text("中文.example".into())),
+            Some(Action::Insert(text)) if text == "中文.example"
+        ));
+        for key in ["Return", "Enter"] {
+            assert!(matches!(
+                action(Operation::Key {
+                    key: key.into(),
+                    modifiers: vec![]
+                }),
+                Some(Action::Confirm)
+            ));
+        }
+        for text in ["a\nb", "a\r", "\t"] {
+            assert!(action(Operation::Text(text.into())).is_none());
+        }
     }
     #[test]
     fn browser_identity_and_tree_boundaries_are_native_and_narrow() {

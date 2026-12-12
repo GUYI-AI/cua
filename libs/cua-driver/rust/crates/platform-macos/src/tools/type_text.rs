@@ -238,6 +238,21 @@ impl Tool for TypeTextTool {
             );
         }
 
+        if let Some(result) = super::browser_address_bar::route(
+            self.state.clone(),
+            &args,
+            pid,
+            window_id,
+            element_guard.as_ref().map(|g| g.as_ptr()),
+            delivery_mode.is_foreground(),
+            px.is_some() || py.is_some(),
+            super::browser_address_bar::Operation::Text(text.clone()),
+        )
+        .await
+        {
+            return result;
+        }
+
         let element_guard = element_guard.zip(element_index);
 
         // ── Exact-target background gate (macOS background input v1) ──

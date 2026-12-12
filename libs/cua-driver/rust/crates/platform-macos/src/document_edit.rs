@@ -111,6 +111,11 @@ pub unsafe fn ensure_marked_after_ax_write(
     element: AXUIElementRef,
     caret_to_end: bool,
 ) -> DocumentEdited {
+    // Chromium chrome is not an NSDocument even if it exposes AXDocument.
+    // The net-zero key edit can take key from a sibling window.
+    if crate::tools::browser_address_bar::is_address_bar(pid, element as usize) {
+        return DocumentEdited::NotADocument;
+    }
     if !in_document_window(element) {
         return DocumentEdited::NotADocument;
     }

@@ -310,7 +310,7 @@ fn delivery_failed(error: anyhow::Error) -> ToolResult {
 fn def() -> &'static ToolDef {
     DEF.get_or_init(|| ToolDef {
         name: "press_key".into(),
-        description: "Press and release one key. `delivery_mode` as in click/type_text.\n\
+        description: "An unmodified background Return after editing the native Chromium address bar with Cmd+L confirms the associated suggestion through accessibility. Observe the page to verify navigation. Press and release one key. `delivery_mode` as in click/type_text.\n\
             - `background` (default): posts to the pid without raising the window; with `element_token` it focuses that element first. A menu key equivalent (cmd+a, cmd+s) in a native background app runs that menu item or is refused, as in `hotkey`.\n\
             - `foreground`: fronts the exact window (needs `window_id`), sends a real HID key transition (Chromium content, inline editors, menu equivalents), then restores the prior app.\n\
             \n\
@@ -468,6 +468,23 @@ impl Tool for PressKeyTool {
         }
 
         let locked_input = args.get("locked_input").and_then(Value::as_bool) == Some(true);
+
+        if let Some(result) = super::browser_address_bar::route(
+            self.state.clone(),
+            &args,
+            pid,
+            window_id,
+            fg,
+            pre_focus_ptr.is_some() || px.is_some() || py.is_some(),
+            super::browser_address_bar::Operation::Key {
+                key: key.clone(),
+                modifiers: modifiers.clone(),
+            },
+        )
+        .await
+        {
+            return result;
+        }
 
         // ── Menu key equivalents in a background app (#7892) ──
         // Background key events never reach a native app's menu key

@@ -1785,7 +1785,16 @@ impl ClickTool {
             }) {
                 let focus_only = action == "focus";
                 let watch_page = watches_page_after_press();
-                let ax_result = tokio::task::spawn_blocking(move || unsafe {
+                // The same suppression and side-effect watch as the element path: an AXPress can
+                // activate its app (Chromium's New Tab button does), and nothing else gives the
+                // person's frontmost app back afterwards.
+                let prior_front = apps::frontmost_pid();
+                let snapshot = WindowChangeDetector::snapshot(prior_front);
+                let ax_result = focus_guard::with_focus_suppressed(
+                    Some(pid),
+                    prior_front,
+                    "click.PXHitTest",
+                    || async move { tokio::task::spawn_blocking(move || unsafe {
                     let Some(element) = element_at_screen_position(pid, screen_x, screen_y) else {
                         return Ok::<HitTestPress, anyhow::Error>(HitTestPress::Missed);
                     };
@@ -1856,7 +1865,10 @@ impl ClickTool {
                         HitTestPress::Missed
                     })
                 })
+                .await },
+                )
                 .await;
+                let changes = super::finish_window_observation(snapshot).await;
                 match ax_result {
                     Ok(Ok(HitTestPress::Acted)) => {
                         crate::cursor::overlay::send_command(
@@ -1874,7 +1886,7 @@ impl ClickTool {
                             "ax",
                             false,
                             None,
-                            &crate::window_change_detector::Changes::no_change(),
+                            &changes,
                         ));
                     }
                     Ok(Ok(HitTestPress::WebPopupItem { role, unchanged })) => {
@@ -1898,7 +1910,7 @@ impl ClickTool {
                             "ax",
                             false,
                             suspicion,
-                            &crate::window_change_detector::Changes::no_change(),
+                            &changes,
                         ));
                     }
                     Ok(Ok(HitTestPress::Missed)) if focus_only => {

@@ -1044,14 +1044,29 @@ pub fn frontmost_pid() -> Option<i32> {
 /// found and activate was attempted.
 pub fn activate_pid(pid: i32) -> bool {
     crate::focus_arbiter::note_intentional();
-    reactivate_app(pid)
+    request_activation(pid)
 }
 
 /// Put the user's app `pid` back in front after a target took it. Not a
 /// driver activation: the watcher that undoes the target's change keeps
-/// running. Best effort: macOS may refuse an activation requested by a
-/// background process.
+/// running.
+///
+/// The user's key window is made front and key again the way the foreground
+/// tools front an exact window. `NSRunningApplication.activate` from the
+/// daemon is only a request under cooperative activation: while a launching
+/// Chromium holds the front it blocks for about a second and is often
+/// ignored, so it is the fallback.
 pub fn reactivate_app(pid: i32) -> bool {
+    use crate::input::skylight;
+    let returned = skylight::key_window_of_pid(pid)
+        .is_some_and(|wid| skylight::return_key_to(pid, wid))
+        && skylight::front_process_pid() == Some(pid);
+    returned || request_activation(pid)
+}
+
+/// Ask AppKit to activate `pid`. Returns `true` if the app was found and
+/// activate was attempted; macOS may still refuse a background request.
+fn request_activation(pid: i32) -> bool {
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
     unsafe {
         match NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {

@@ -17,10 +17,11 @@
 //!
 //! The preventer subscribes to
 //! `NSWorkspace.didActivateApplicationNotification` and, when an activation
-//! matches a registered suppression entry, immediately re-activates the
-//! prior frontmost app on a background thread. AppKit's
-//! `-[NSRunningApplication activateWithOptions:]` is documented thread-safe
-//! — no main-thread hop required.
+//! matches a registered suppression entry, immediately gives the front back
+//! to the prior frontmost app on a background thread through
+//! [`crate::apps::reactivate_app`]: the user's key window is made front and
+//! key again through WindowServer, with an AppKit activation request as the
+//! fallback.
 //!
 //! ## Layered design (matches PR #1521)
 //!
@@ -63,8 +64,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use objc2_app_kit::{
-    NSApplicationActivationOptions, NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
-    NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::NSOperationQueue;
 use uuid::Uuid;
@@ -565,8 +565,6 @@ fn handle_activation(dispatcher: &Arc<Dispatcher>, note: &objc2_foundation::NSNo
     }
 }
 
-/// Re-activate `pid` if it's still running. Safe to call from any
-/// thread — Apple documents `activateWithOptions:` as thread-safe.
 /// Activations of a background target undone since the daemon started.
 static RESTORES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -575,13 +573,10 @@ pub fn restores() -> u64 {
     RESTORES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Put the user's app `pid` back in front (see [`crate::apps::reactivate_app`]).
 fn restore_focus(pid: i32) {
     RESTORES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    unsafe {
-        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
-            let _ = app.activateWithOptions(NSApplicationActivationOptions(0));
-        }
-    }
+    let _ = crate::apps::reactivate_app(pid);
 }
 
 // ── Activation records ──────────────────────────────────────────────────────

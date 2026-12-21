@@ -1039,8 +1039,22 @@ pub(crate) async fn focus_by_pixel(
         // whenever the click was a silent no-op — advancing on transport
         // success alone, which is exactly what the ladder forbids. Confirm the
         // focus actually moved before claiming this rung worked.
-        if await_pixel_focus(pid, window_id, x, y).await || !foreground {
+        if await_pixel_focus(pid, window_id, x, y).await {
             return Ok(true);
+        }
+        // In the background there is no further rung: keys sent now would go to whatever
+        // element still holds the focus, which is not the requested point.
+        if !foreground {
+            let message = format!(
+                "the element at ({x:.0},{y:.0}) did not take keyboard focus; no key was dispatched. \
+                 Read the window, then click a field by element_token before sending keys."
+            );
+            return Err(cua_driver_core::protocol::ToolResult::error(message.clone()).with_structured(
+                serde_json::json!({
+                    "code": "target_focus_unconfirmed", "effect": "refused", "dispatched": false,
+                    "message": message,
+                }),
+            ));
         }
     } else if !foreground {
         return Err(cua_driver_core::protocol::ToolResult::error(format!(

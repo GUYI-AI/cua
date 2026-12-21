@@ -402,6 +402,9 @@ pub fn launch_app(bundle_id: &str) -> anyhow::Result<i32> {
     // NSURL verbatim. Going via a `path` string and back loses the
     // alias/cryptex metadata Safari (and other Cryptex-installed apps)
     // need to relaunch from `/System/Cryptexes/App/...`.
+    if let Some(pid) = running_with_shown_window(bundle_id) {
+        return Ok(pid);
+    }
     let cfg = background_launch_config(Some(bundle_id.to_owned()));
     nsworkspace::open_application(bundle_id, &cfg)
         .with_context(|| format!("Failed to launch {bundle_id}"))
@@ -411,9 +414,49 @@ pub fn launch_app(bundle_id: &str) -> anyhow::Result<i32> {
 /// Returns the pid on success.
 pub(crate) fn launch_located(located: AppLocator) -> anyhow::Result<i32> {
     let (app_ref, bid) = located.app_ref_and_bundle_id();
+    if let Some(pid) = bid.as_deref().and_then(running_with_shown_window) {
+        return Ok(pid);
+    }
     let cfg = background_launch_config(bid);
     nsworkspace::open_application(&app_ref, &cfg)
         .with_context(|| format!("Failed to launch '{app_ref}'"))
+}
+
+/// The pid of a running `bundle_id` process that already shows a window, on
+/// screen or on another Space. Such an app has nothing to reopen, and the
+/// reopen request is not free: Chromium activates itself on it, so every
+/// `launch_app` used to look an app up would take the person's front. A
+/// closed, minimized or hidden window still gets the reopen request.
+fn running_with_shown_window(bundle_id: &str) -> Option<i32> {
+    let pids = nsworkspace::running_pids_for_bundle(bundle_id);
+    if pids.is_empty() {
+        return None;
+    }
+    crate::windows::all_windows()
+        .into_iter()
+        .find(|window| {
+            pids.contains(&window.pid)
+                && window_is_shown(
+                    window.is_on_screen,
+                    window.on_current_space,
+                    window.bounds.width,
+                    window.bounds.height,
+                )
+        })
+        .map(|window| window.pid)
+}
+
+/// Whether a layer-0 window counts as shown for [`running_with_shown_window`]:
+/// on screen, or on another Space. A closed window can stay listed off screen
+/// on the current Space, and an unknown Space is not proof of a window. Tiny
+/// utility windows do not count.
+fn window_is_shown(
+    on_screen: bool,
+    on_current_space: Option<bool>,
+    width: f64,
+    height: f64,
+) -> bool {
+    width >= 100.0 && height >= 50.0 && (on_screen || on_current_space == Some(false))
 }
 
 fn background_launch_config(apple_event_bundle_id: Option<String>) -> nsworkspace::OpenConfig {
@@ -1433,6 +1476,16 @@ mod plist_tests {
 #[cfg(test)]
 mod tests {
 
+    /// Only a window on screen or on another Space means there is nothing to
+    /// reopen; a closed window stays listed off screen on the current Space.
+    #[test]
+    fn a_shown_window_is_on_screen_or_on_another_space() {
+        assert!(super::window_is_shown(true, Some(true), 800.0, 600.0));
+        assert!(super::window_is_shown(false, Some(false), 800.0, 600.0));
+        assert!(!super::window_is_shown(false, Some(true), 800.0, 600.0));
+        assert!(!super::window_is_shown(false, None, 800.0, 600.0));
+        assert!(!super::window_is_shown(true, Some(true), 40.0, 20.0));
+    }
     #[test]
     fn procargs2_argv0_skips_the_executable_path_and_padding() {
         let mut buffer = 2_i32.to_ne_bytes().to_vec();

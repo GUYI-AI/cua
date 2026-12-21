@@ -1794,78 +1794,85 @@ impl ClickTool {
                     Some(pid),
                     prior_front,
                     "click.PXHitTest",
-                    || async move { tokio::task::spawn_blocking(move || unsafe {
-                    let Some(element) = element_at_screen_position(pid, screen_x, screen_y) else {
-                        return Ok::<HitTestPress, anyhow::Error>(HitTestPress::Missed);
-                    };
-                    // The pid-scoped hit-test can resolve an element from a
-                    // same-process sibling overlapping the requested point.
-                    // Require proven ancestry in the requested window before
-                    // acting; otherwise fall through to the routed pixel path
-                    // (already gated for this exact window).
-                    if !crate::ax::exact_target::element_window_id(element)
-                        .is_some_and(|window| window.is(hit_test_wid))
-                    {
-                        CFRelease(element as _);
-                        return Ok(HitTestPress::Missed);
-                    }
-                    // An item of an open web popup takes an AXPress: the
-                    // routed click would close the popup first (#7696).
-                    let web_path = (!focus_only)
-                        .then(|| crate::ax::web_popup::WebPath::read(element))
-                        .flatten();
-                    if let Some((item, role)) = web_path.as_ref().and_then(|path| path.popup_item())
-                    {
-                        CFRelease(element as _);
-                        let item = item.as_ptr() as AXUIElementRef;
-                        let page = watch_page
-                            .then(|| crate::ax::web_effect::PageProbe::before_press(pid, item))
-                            .flatten();
-                        let press = core_foundation::string::CFString::new("AXPress");
-                        let pressed_at = std::time::Instant::now();
-                        if AXUIElementPerformAction(item, press.as_concrete_TypeRef())
-                            != kAXErrorSuccess
-                        {
-                            return Ok(HitTestPress::Missed);
-                        }
-                        let unchanged = page.is_some_and(|page| {
-                            page.settle(pressed_at) == crate::ax::web_effect::PageChange::Unchanged
-                        });
-                        return Ok(HitTestPress::WebPopupItem {
-                            role: role.to_owned(),
-                            unchanged,
-                        });
-                    }
-                    if !hit_test_acts_on(
-                        focus_only,
-                        || {
-                            web_path.is_some()
-                                || copy_string_attr(element, "AXRole").as_deref()
-                                    == Some("AXWebArea")
-                                || ancestor_roles(element)
-                                    .iter()
-                                    .any(|role| role == "AXWebArea")
-                        },
-                        || crate::ax::bindings::copy_action_names(element),
-                    ) {
-                        CFRelease(element as _);
-                        return Ok(HitTestPress::Missed);
-                    }
-                    let delivered = if focus_only {
-                        crate::input::ax_actions::focus_element(element as usize).is_ok()
-                    } else {
-                        let press = core_foundation::string::CFString::new("AXPress");
-                        AXUIElementPerformAction(element, press.as_concrete_TypeRef())
-                            == kAXErrorSuccess
-                    };
-                    CFRelease(element as _);
-                    Ok(if delivered {
-                        HitTestPress::Acted
-                    } else {
-                        HitTestPress::Missed
-                    })
-                })
-                .await },
+                    || async move {
+                        tokio::task::spawn_blocking(move || unsafe {
+                            let Some(element) = element_at_screen_position(pid, screen_x, screen_y)
+                            else {
+                                return Ok::<HitTestPress, anyhow::Error>(HitTestPress::Missed);
+                            };
+                            // The pid-scoped hit-test can resolve an element from a
+                            // same-process sibling overlapping the requested point.
+                            // Require proven ancestry in the requested window before
+                            // acting; otherwise fall through to the routed pixel path
+                            // (already gated for this exact window).
+                            if !crate::ax::exact_target::element_window_id(element)
+                                .is_some_and(|window| window.is(hit_test_wid))
+                            {
+                                CFRelease(element as _);
+                                return Ok(HitTestPress::Missed);
+                            }
+                            // An item of an open web popup takes an AXPress: the
+                            // routed click would close the popup first (#7696).
+                            let web_path = (!focus_only)
+                                .then(|| crate::ax::web_popup::WebPath::read(element))
+                                .flatten();
+                            if let Some((item, role)) =
+                                web_path.as_ref().and_then(|path| path.popup_item())
+                            {
+                                CFRelease(element as _);
+                                let item = item.as_ptr() as AXUIElementRef;
+                                let page = watch_page
+                                    .then(|| {
+                                        crate::ax::web_effect::PageProbe::before_press(pid, item)
+                                    })
+                                    .flatten();
+                                let press = core_foundation::string::CFString::new("AXPress");
+                                let pressed_at = std::time::Instant::now();
+                                if AXUIElementPerformAction(item, press.as_concrete_TypeRef())
+                                    != kAXErrorSuccess
+                                {
+                                    return Ok(HitTestPress::Missed);
+                                }
+                                let unchanged = page.is_some_and(|page| {
+                                    page.settle(pressed_at)
+                                        == crate::ax::web_effect::PageChange::Unchanged
+                                });
+                                return Ok(HitTestPress::WebPopupItem {
+                                    role: role.to_owned(),
+                                    unchanged,
+                                });
+                            }
+                            if !hit_test_acts_on(
+                                focus_only,
+                                || {
+                                    web_path.is_some()
+                                        || copy_string_attr(element, "AXRole").as_deref()
+                                            == Some("AXWebArea")
+                                        || ancestor_roles(element)
+                                            .iter()
+                                            .any(|role| role == "AXWebArea")
+                                },
+                                || crate::ax::bindings::copy_action_names(element),
+                            ) {
+                                CFRelease(element as _);
+                                return Ok(HitTestPress::Missed);
+                            }
+                            let delivered = if focus_only {
+                                crate::input::ax_actions::focus_element(element as usize).is_ok()
+                            } else {
+                                let press = core_foundation::string::CFString::new("AXPress");
+                                AXUIElementPerformAction(element, press.as_concrete_TypeRef())
+                                    == kAXErrorSuccess
+                            };
+                            CFRelease(element as _);
+                            Ok(if delivered {
+                                HitTestPress::Acted
+                            } else {
+                                HitTestPress::Missed
+                            })
+                        })
+                        .await
+                    },
                 )
                 .await;
                 let changes = super::finish_window_observation(snapshot).await;
@@ -1882,12 +1889,7 @@ impl ClickTool {
                         return ToolResult::text(format!(
                             "✅ PX hit-test {label} the background element via AX."
                         ))
-                        .with_structured(ax_click_structured(
-                            "ax",
-                            false,
-                            None,
-                            &changes,
-                        ));
+                        .with_structured(ax_click_structured("ax", false, None, &changes));
                     }
                     Ok(Ok(HitTestPress::WebPopupItem { role, unchanged })) => {
                         crate::cursor::overlay::send_command(
@@ -1907,10 +1909,7 @@ impl ClickTool {
                             text.push_str(BACKGROUND_WEB_NOOP_NOTE);
                         }
                         return ToolResult::text(text).with_structured(ax_click_structured(
-                            "ax",
-                            false,
-                            suspicion,
-                            &changes,
+                            "ax", false, suspicion, &changes,
                         ));
                     }
                     Ok(Ok(HitTestPress::Missed)) if focus_only => {

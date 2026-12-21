@@ -432,6 +432,21 @@ struct Reconciliation {
     bundle_id: Option<String>,
     pids_before_request: HashSet<i32>,
     require_new_pid: bool,
+    /// For a request to an app that was already running, the earliest time
+    /// its existing process may stand in for the completion block.
+    not_before: Option<Instant>,
+}
+
+/// How long a request to an already-running app waits for LaunchServices'
+/// completion before its existing process counts as the answer. That
+/// process is there before the request is delivered: answering with it at
+/// once lets the launch helper exit first, and its reopen event or URLs are
+/// then never delivered.
+const EXISTING_TARGET_GRACE: Duration = Duration::from_secs(5);
+
+/// Whether reconciliation may answer at `now`.
+fn reconciles_at(not_before: Option<Instant>, now: Instant) -> bool {
+    not_before.is_none_or(|not_before| now >= not_before)
 }
 
 impl Reconciliation {
@@ -441,14 +456,20 @@ impl Reconciliation {
             .as_deref()
             .map(running_pids_for_bundle)
             .unwrap_or_default();
+        let not_before = (!pids_before_request.is_empty() && !cfg.creates_new_instance)
+            .then(|| Instant::now() + EXISTING_TARGET_GRACE);
         Self {
             bundle_id,
             pids_before_request,
             require_new_pid: cfg.creates_new_instance,
+            not_before,
         }
     }
 
     fn running_application(&self) -> Option<Retained<NSRunningApplication>> {
+        if !reconciles_at(self.not_before, Instant::now()) {
+            return None;
+        }
         let bundle_id = self.bundle_id.as_deref()?;
         running_application_for_bundle(bundle_id, &self.pids_before_request, self.require_new_pid)
     }
@@ -595,12 +616,13 @@ fn wait_for_launch_signal<T>(
 #[cfg(test)]
 mod tests {
     use super::{
-        application_event, reconciliation_pid, wait_for_launch_signal, ApplicationEvent,
-        LaunchError, K_AE_OPEN_APPLICATION, K_AE_REOPEN_APPLICATION,
+        application_event, reconciles_at, reconciliation_pid, wait_for_launch_signal,
+        ApplicationEvent, LaunchError, EXISTING_TARGET_GRACE, K_AE_OPEN_APPLICATION,
+        K_AE_REOPEN_APPLICATION,
     };
     use std::collections::HashSet;
     use std::sync::mpsc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn missing_callback_reconciles_registered_process() {
@@ -663,6 +685,17 @@ mod tests {
             reconciliation_pid(&HashSet::from([100]), &before, false),
             Some(100)
         );
+    }
+
+    /// The existing process of an already-running target is there before the
+    /// request is delivered; answering with it at once ended the launch
+    /// helper before its reopen event reached the app.
+    #[test]
+    fn an_already_running_target_waits_out_the_grace_before_reconciling() {
+        let now = Instant::now();
+        assert!(reconciles_at(None, now));
+        assert!(!reconciles_at(Some(now + EXISTING_TARGET_GRACE), now));
+        assert!(reconciles_at(Some(now), now + Duration::from_millis(1)));
     }
 
     #[test]

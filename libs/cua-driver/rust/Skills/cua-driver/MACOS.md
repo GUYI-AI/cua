@@ -613,7 +613,9 @@ context menu) brings the app's window above the user's window as the menu
 appears, and no client can stop that. Cua Driver can put the user's window
 back, but only a frame or two later, so the user still sees the window
 jump. In the background, Cua Driver therefore never opens a menu in a
-window that another app's window covers:
+window that another app's window covers, or comes within 50 points of (the
+raised window's shadow would show on it). With nothing that near, the menu
+opens as usual. When it is refused:
 
 - A web `<select>` in Chrome or an Electron app: `set_value` types the
   option's text into the closed control and the menu never opens. A

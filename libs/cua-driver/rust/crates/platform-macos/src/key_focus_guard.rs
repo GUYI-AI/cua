@@ -139,20 +139,24 @@ pub fn target_window_above_front(target: i32, front: i32) -> bool {
 /// and that group includes the window the menu belongs to. [`restore_order_now`]
 /// puts the user's window back about 20 ms later, but the raise is on screen
 /// for a frame or two first, so a background action must not open such a
-/// menu. Nothing is raised when the app is frontmost or when no other app's
-/// window sits above `window_id`.
+/// menu. The raise cannot be seen when the app is frontmost, or when no other
+/// app's window above `window_id` comes within [`SHADOW_REACH`] of it.
 pub fn menu_open_would_raise(pid: i32, window_id: u32) -> bool {
     if crate::apps::frontmost_pid() == Some(pid) {
         return false;
     }
-    window_below_another_app(
+    window_under_another_app(
         &crate::windows::on_screen_windows_any_layer(),
         pid,
         window_id,
     )
 }
 
-fn window_below_another_app(
+/// How far from a window its shadow still shows on the window underneath, in
+/// points.
+const SHADOW_REACH: f64 = 50.0;
+
+fn window_under_another_app(
     windows: &[crate::windows::WindowInfo],
     pid: i32,
     window_id: u32,
@@ -163,6 +167,24 @@ fn window_below_another_app(
     else {
         return false;
     };
+    // The window group comes up together: the target and the app's own
+    // windows that overlap it (a sheet, its parent), each with its shadow.
+    let rising: Vec<_> = windows
+        .iter()
+        .filter(|w| {
+            w.pid == pid
+                && w.layer == 0
+                && w.is_on_screen
+                && (w.window_id == window_id
+                    || crate::windows::overlap_area(&w.bounds, &target.bounds) > 0.0)
+        })
+        .map(|w| crate::windows::WindowBounds {
+            x: w.bounds.x - SHADOW_REACH,
+            y: w.bounds.y - SHADOW_REACH,
+            width: w.bounds.width + 2.0 * SHADOW_REACH,
+            height: w.bounds.height + 2.0 * SHADOW_REACH,
+        })
+        .collect();
     windows.iter().any(|w| {
         w.pid != pid
             && w.layer == 0
@@ -170,6 +192,9 @@ fn window_below_another_app(
             && w.bounds.width > 1.0
             && w.bounds.height > 1.0
             && w.z_index > target.z_index
+            && rising
+                .iter()
+                .any(|area| crate::windows::overlap_area(area, &w.bounds) > 0.0)
     })
 }
 
@@ -910,15 +935,38 @@ mod tests {
     fn a_menu_would_raise_a_window_that_another_app_covers() {
         // The target's window 3 sits under the user's window 5.
         let covered = [win(42, 0, 3), win(7, 0, 5)];
-        assert!(window_below_another_app(&covered, 42, 3));
+        assert!(window_under_another_app(&covered, 42, 3));
         // Already in front of every other app's window: nothing moves.
         let on_top = [win(7, 0, 3), win(42, 0, 5)];
-        assert!(!window_below_another_app(&on_top, 42, 5));
+        assert!(!window_under_another_app(&on_top, 42, 5));
+        // Above it but elsewhere (the windows are 400 wide): the raise touches
+        // nothing of the user's. Within a shadow's reach it still shows.
+        let beside = [win(42, 0, 3), at(win(7, 0, 5), 451.0)];
+        assert!(!window_under_another_app(&beside, 42, 3));
+        let near = [win(42, 0, 3), at(win(7, 0, 5), 449.0)];
+        assert!(window_under_another_app(&near, 42, 3));
+        // The app's sheet comes up with its window and reaches further.
+        let mut sheet = at(win(42, 0, 4), 300.0);
+        sheet.bounds.width = 600.0;
+        let under_sheet = [win(42, 0, 3), sheet, at(win(7, 0, 5), 800.0)];
+        assert!(window_under_another_app(&under_sheet, 42, 3));
+        // Another window of the app, away from this one, does not.
+        let apart = [
+            win(42, 0, 3),
+            at(win(42, 0, 4), 900.0),
+            at(win(7, 0, 5), 900.0),
+        ];
+        assert!(!window_under_another_app(&apart, 42, 3));
         // The target's own windows, menus and the menu bar do not count.
         let own_and_menus = [win(42, 0, 3), win(42, 0, 4), win(7, 101, 6), win(7, 25, 7)];
-        assert!(!window_below_another_app(&own_and_menus, 42, 3));
+        assert!(!window_under_another_app(&own_and_menus, 42, 3));
         // A window that is not on screen is not judged here.
-        assert!(!window_below_another_app(&covered, 42, 99));
+        assert!(!window_under_another_app(&covered, 42, 99));
+    }
+
+    fn at(mut window: crate::windows::WindowInfo, x: f64) -> crate::windows::WindowInfo {
+        window.bounds.x = x;
+        window
     }
 
     /// The target's tap hides only the driver's own id lookup: AppKit closes
